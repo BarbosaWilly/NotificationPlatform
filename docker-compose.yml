@@ -1,0 +1,130 @@
+name: notification-platform
+
+services:
+  # ---- Apache Kafka (MSK-compatible) ----
+  # Redpanda is API-compatible with Kafka, so it stands in nicely for
+  # MSK in local dev. Swap to Confluent's CP-Kafka image if you need
+  # an exact drop-in.
+  kafka:
+    image: redpandadata/redpanda:v24.2.7
+    container_name: np-kafka
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp=1
+      - --memory=1G
+      - --reserve-memory=0M
+      - --node-id=0
+      - --check=false
+      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr=PLAINTEXT://kafka:9092
+    ports:
+      - "9092:9092"
+      - "9644:9644"
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "info"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # ---- LocalStack: S3 + Secrets Manager + CloudWatch in one image ----
+  localstack:
+    image: localstack/localstack:3.7
+    container_name: np-localstack
+    environment:
+      SERVICES: s3,secretsmanager,logs
+      DEFAULT_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      DEBUG: 0
+    ports:
+      - "4566:4566"
+    volumes:
+      - "./.localstack-data:/var/lib/localstack"
+
+  # ---- Notification API ----
+  api:
+    build:
+      context: .
+      dockerfile: src/Notification.Api/Dockerfile
+    container_name: np-api
+    depends_on:
+      kafka:
+        condition: service_healthy
+      localstack:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      Kafka__BootstrapServers: kafka:9092
+      Kafka__ConsumerGroupId: notification-worker
+      AWS__Region: us-east-1
+      AWS__S3Bucket: notification-attachments
+      AWS__ServiceUrl: http://localstack:4566
+      AWS__UseCredentialsChain: "false"
+      Auth__RequireHttpsMetadata: "false"
+      Auth__Authority: ""
+      Channels__WhatsApp__BaseUrl: https://graph.facebook.com/v20.0
+      Channels__Telegram__BotToken: "${TELEGRAM_BOT_TOKEN:-}"
+      Channels__WhatsApp__AccessToken: "${WHATSAPP_ACCESS_TOKEN:-}"
+      Channels__WhatsApp__PhoneNumberId: "${WHATSAPP_PHONE_NUMBER_ID:-}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: notification-api
+    ports:
+      - "8080:8080"
+
+  # ---- Notification Worker ----
+  worker:
+    build:
+      context: .
+      dockerfile: src/Notification.Worker/Dockerfile
+    container_name: np-worker
+    depends_on:
+      kafka:
+        condition: service_healthy
+      localstack:
+        condition: service_started
+    environment:
+      DOTNET_ENVIRONMENT: Development
+      Kafka__BootstrapServers: kafka:9092
+      Kafka__ConsumerGroupId: notification-worker
+      AWS__Region: us-east-1
+      AWS__S3Bucket: notification-attachments
+      AWS__ServiceUrl: http://localstack:4566
+      AWS__UseCredentialsChain: "false"
+      Channels__WhatsApp__BaseUrl: https://graph.facebook.com/v20.0
+      Channels__Telegram__BotToken: "${TELEGRAM_BOT_TOKEN:-}"
+      Channels__WhatsApp__AccessToken: "${WHATSAPP_ACCESS_TOKEN:-}"
+      Channels__WhatsApp__PhoneNumberId: "${WHATSAPP_PHONE_NUMBER_ID:-}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: notification-worker
+
+  # ---- OpenTelemetry Collector ----
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.104.0
+    container_name: np-otel
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./deploy/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+    ports:
+      - "4317:4317"  # OTLP gRPC
+      - "4318:4318"  # OTLP HTTP
+
+  # ---- Observability: Grafana + Prometheus ----
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: np-prometheus
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: np-grafana
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus

@@ -1,0 +1,34 @@
+## Ignore Visual Studio / Rider / VS Code noise
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+
+## Build output
+bin/
+obj/
+out/
+TestResults/
+coverage/
+*.trx
+*.coverage
+*.coveragexml
+
+## OS
+.DS_Store
+Thumbs.db
+
+## Secrets — never commit
+*.pfx
+*.p12
+appsettings.*.local.json
+secrets.json
+.env
+.env.*
+!.env.example
+
+## Local docker volumes / data
+data/
+.kafka-data/
+.pgdata/

@@ -1,0 +1,45 @@
+{
+  "family": "notification-worker",
+  "executionRoleArn": "arn:aws:iam::000000000000:role/ecsTaskExecutionRole",
+  "taskRoleArn": "arn:aws:iam::000000000000:role/notification-worker-task-role",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "1024",
+  "memory": "2048",
+  "runtimePlatform": {
+    "operatingSystemFamily": "LINUX"
+  },
+  "containerDefinitions": [
+    {
+      "name": "worker",
+      "image": "ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/notification-worker:latest",
+      "essential": true,
+      "environment": [
+        { "name": "DOTNET_ENVIRONMENT", "value": "Production" },
+        { "name": "OTEL_SERVICE_NAME", "value": "notification-worker" }
+      ],
+      "secrets": [
+        {
+          "name": "Kafka__BootstrapServers",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:000000000000:secret:notification/kafka-bootstrap"
+        },
+        {
+          "name": "Channels__WhatsApp__AccessToken",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:000000000000:secret:notification/whatsapp-token"
+        },
+        {
+          "name": "Channels__Telegram__BotToken",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:000000000000:secret:notification/telegram-token"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/notification-worker",
+          "awslogs-region": "us-east-1",
+          "awslogs-stream-prefix": "worker"
+        }
+      }
+    }
+  ]
+}
